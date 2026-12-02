@@ -79,12 +79,32 @@ public String compileJavaCode(String sourceCode) {
         File projectDir = new File(projectPath);
         File classpathFile = tempDir.resolve("classpath.txt").toFile();
 
-        String wrapperPath = projectPath + File.separator + "mvnw.cmd";
+        boolean isWindows = System.getProperty("os.name")
+                .toLowerCase().contains("win");
 
-        String command = "call \"" + wrapperPath
-                + "\" -q -DskipTests compile dependency:build-classpath"
-                + " -Dmdep.outputFile=\"" + classpathFile.getAbsolutePath() + "\"";
-        ProcessBuilder builder = new ProcessBuilder("cmd.exe", "/c", command);
+        ProcessBuilder builder;
+
+        if (isWindows) {
+
+            String wrapperPath = projectPath + File.separator + "mvnw.cmd";
+
+            String command = "call \"" + wrapperPath
+                    + "\" -q -DskipTests compile dependency:build-classpath"
+                    + " -Dmdep.outputFile=\"" + classpathFile.getAbsolutePath() + "\"";
+
+            builder = new ProcessBuilder("cmd.exe", "/c", command);
+
+        } else {
+
+            builder = new ProcessBuilder(
+                    "./mvnw",
+                    "-q",
+                    "-DskipTests",
+                    "compile",
+                    "dependency:build-classpath",
+                    "-Dmdep.outputFile=" + classpathFile.getAbsolutePath()
+            );
+        }
         builder.directory(projectDir);
         builder.redirectErrorStream(true);
 
@@ -97,16 +117,30 @@ public String compileJavaCode(String sourceCode) {
 
         Process process = builder.start();
 
-        boolean completed = process.waitFor(180, TimeUnit.SECONDS);
+        ByteArrayOutputStream outputStream = new ByteArrayOutputStream();
 
-        String mavenOutput = new String(
-                process.getInputStream().readAllBytes()
-        );
+        Thread outputReader = new Thread(() -> {
+            try {
+                process.getInputStream().transferTo(outputStream);
+            } catch (IOException ignored) {
+            }
+        });
+
+        outputReader.start();
+
+        boolean completed = process.waitFor(60, TimeUnit.SECONDS);
 
         if (!completed) {
             process.destroyForcibly();
-            return "COMPILATION_FAILED: Maven timed out.";
+            process.waitFor();
+            outputReader.join();
+
+            return "COMPILATION_FAILED: Maven timed out after 60 seconds.";
         }
+
+        outputReader.join();
+
+        String mavenOutput = outputStream.toString();
 
         if (process.exitValue() != 0) {
             return "COMPILATION_FAILED: Maven dependency setup failed.\n"
@@ -236,12 +270,28 @@ public String runGeneratedJUnitTests(String testSource) {
                 "junit-output-", ".log"
         );
 
-        String wrapper = projectDir.resolve("mvnw.cmd").toString();
+        boolean isWindows = System.getProperty("os.name")
+                .toLowerCase().contains("win");
 
-        ProcessBuilder builder = new ProcessBuilder(
-                "cmd.exe", "/c", "call",
-                wrapper, "-Dtest=" + className, "test"
-        );
+        ProcessBuilder builder;
+
+        if (isWindows) {
+
+            String wrapper = projectDir.resolve("mvnw.cmd").toString();
+
+            builder = new ProcessBuilder(
+                    "cmd.exe", "/c", "call",
+                    wrapper, "-Dtest=" + className, "test"
+            );
+
+        } else {
+
+            builder = new ProcessBuilder(
+                    "./mvnw",
+                    "-Dtest=" + className,
+                    "test"
+            );
+        }
 
         builder.directory(projectDir.toFile());
         builder.redirectErrorStream(true);
