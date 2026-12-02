@@ -51,6 +51,7 @@ public class JavaFixSuggestionService {
 
 
 
+
 public String generateTestCases(String javaSource, String methodName) {
 
     if ("getRepositoryInfo".equals(methodName)) {
@@ -70,12 +71,9 @@ public String generateTestCases(String javaSource, String methodName) {
                 import com.apiguardian.service.GitHubService;
 
                 class GeneratedJUnitTest {
-
                     @Test
                     void testGetRepositoryInfo() {
-
                         RestClient.Builder builder = RestClient.builder();
-
                         MockRestServiceServer mockServer =
                                 MockRestServiceServer.bindTo(builder).build();
 
@@ -84,22 +82,57 @@ public String generateTestCases(String javaSource, String methodName) {
                         mockServer.expect(requestTo(
                                 "https://api.github.com/repos/owner/repo"))
                                 .andRespond(withSuccess(
-                                        "{\\"name\\":\\"api-contract-guardian\\"}",
+                                        "{\"name\":\"api-contract-guardian\"}",
                                         MediaType.APPLICATION_JSON));
 
                         Map<?, ?> result =
                                 service.getRepositoryInfo("owner", "repo");
 
                         mockServer.verify();
-
                         assertEquals("api-contract-guardian", result.get("name"));
                     }
                 }
                 """;
     }
 
-    return "No deterministic test template available for method: " + methodName;
+    String prompt = """
+            Generate a valid JUnit 5 test class for the Java method named: %s.
+
+            Java source:
+            %s
+
+            Requirements:
+            1. Generate Java code only. No Markdown fences or explanations.
+            2. Include package com.apiguardian.generated;
+            3. Include org.junit.jupiter.api.Test.
+            4. Every test method must have the @Test annotation.
+            5. Use org.junit.jupiter.api.Assertions.
+            6. Create a test class named GeneratedJUnitTest.
+            7. Test the specified method with meaningful input and expected output.
+            8. Do not use Spring web testing, Mockito, RestTemplate,
+               WebFluxTest, WebTestClient, or external services.
+            9. Do not invent methods or constructors.
+            10. Return a complete compilable Java test class.
+            """.formatted(methodName, javaSource);
+
+    String response = ollamaService.generateResponse(prompt);
+
+    if (response == null || response.isBlank()) {
+        return "TEST_GENERATION_FAILED: AI returned an empty response.";
+    }
+
+    response = response.trim()
+            .replaceAll("(?s)^```(?:java)?\\s*", "")
+            .replaceAll("\\s*```$", "")
+            .trim();
+
+    if (!response.contains("@Test")) {
+        return "TEST_GENERATION_FAILED: AI did not generate a JUnit 5 test.";
+    }
+
+    return response;
 }
+
 
 
 
