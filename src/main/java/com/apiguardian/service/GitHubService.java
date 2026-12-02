@@ -22,6 +22,10 @@ public GitHubService(RestClient.Builder builder) {
 
     String token = System.getenv("GITHUB_TOKEN");
 
+    if (token != null) {
+        token = token.trim();
+    }
+
     if (token != null && !token.isBlank()) {
         configuredBuilder.defaultHeader(
                 "Authorization", "Bearer " + token);
