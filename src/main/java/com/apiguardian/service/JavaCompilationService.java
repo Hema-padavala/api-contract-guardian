@@ -77,74 +77,12 @@ public String compileJavaCode(String sourceCode) {
         String projectPath = System.getProperty("user.dir");
 
         File projectDir = new File(projectPath);
-        File classpathFile = tempDir.resolve("classpath.txt").toFile();
-
-        boolean isWindows = System.getProperty("os.name")
-                .toLowerCase().contains("win");
-
-        ProcessBuilder builder;
-
-        if (isWindows) {
-
-            String wrapperPath = projectPath + File.separator + "mvnw.cmd";
-
-            String command = "call \"" + wrapperPath
-                    + "\" -q -DskipTests compile dependency:build-classpath"
-                    + " -Dmdep.outputFile=\"" + classpathFile.getAbsolutePath() + "\"";
-
-            builder = new ProcessBuilder("cmd.exe", "/c", command);
-
-        } else {
-
-            builder = new ProcessBuilder(
-                    "./mvnw",
-                    "-q",
-                    "-DskipTests",
-                    "compile",
-                    "dependency:build-classpath",
-                    "-Dmdep.outputFile=" + classpathFile.getAbsolutePath()
-            );
-        }
-        builder.directory(projectDir);
-        builder.redirectErrorStream(true);
-
-        builder.environment().put(
-                "PATH",
-                "C:\\Windows\\System32\\WindowsPowerShell\\v1.0;"
-                + "C:\\Windows\\System32;"
-                + builder.environment().get("PATH")
+        File classpathFile = new File(
+                projectPath + File.separator + "dependency-classpath.txt"
         );
 
-        Process process = builder.start();
-
-        ByteArrayOutputStream outputStream = new ByteArrayOutputStream();
-
-        Thread outputReader = new Thread(() -> {
-            try {
-                process.getInputStream().transferTo(outputStream);
-            } catch (IOException ignored) {
-            }
-        });
-
-        outputReader.start();
-
-        boolean completed = process.waitFor(60, TimeUnit.SECONDS);
-
-        if (!completed) {
-            process.destroyForcibly();
-            process.waitFor();
-            outputReader.join();
-
-            return "COMPILATION_FAILED: Maven timed out after 60 seconds.";
-        }
-
-        outputReader.join();
-
-        String mavenOutput = outputStream.toString();
-
-        if (process.exitValue() != 0) {
-            return "COMPILATION_FAILED: Maven dependency setup failed.\n"
-                    + mavenOutput;
+        if (!classpathFile.exists()) {
+            return "COMPILATION_ERROR: Cached dependency classpath not found.";
         }
 
         String classpath = java.nio.file.Files.readString(
@@ -297,12 +235,6 @@ public String runGeneratedJUnitTests(String testSource) {
         builder.redirectErrorStream(true);
         builder.redirectOutput(logFile.toFile());
 
-        builder.environment().put(
-                "PATH",
-                System.getenv("PATH")
-                + ";C:\\Windows\\System32\\WindowsPowerShell\\v1.0"
-                + ";C:\\Windows\\System32"
-        );
 
         Process process = builder.start();
 

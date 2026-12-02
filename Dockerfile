@@ -6,6 +6,7 @@ WORKDIR /app
 COPY . .
 
 RUN chmod +x mvnw && ./mvnw clean package -DskipTests
+RUN ./mvnw -q dependency:build-classpath -Dmdep.outputFile=dependency-classpath.txt
 
 EXPOSE 8080
 
