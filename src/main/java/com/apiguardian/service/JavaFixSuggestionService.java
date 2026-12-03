@@ -115,7 +115,13 @@ public String generateTestCases(String javaSource, String methodName) {
             10. Return a complete compilable Java test class.
             """.formatted(methodName, javaSource);
 
-    String response = ollamaService.generateResponse(prompt);
+    String response;
+
+    try {
+        response = ollamaService.generateResponse(prompt);
+    } catch (Exception e) {
+        return "TEST_GENERATION_FAILED: AI provider is unavailable.";
+    }
 
     if (response == null || response.isBlank()) {
         return "TEST_GENERATION_FAILED: AI returned an empty response.";
