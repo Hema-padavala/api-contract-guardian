@@ -244,66 +244,82 @@ public class GitHubDiffService {
         return results;
     }
 
-    public Map<String, String> verifyFixQuality(
-            String oldSource,
-            String newSource,
-            Map<String, String> suggestions) {
 
-        Map<String, String> results = new HashMap<>();
+public Map<String, String> verifyFixQuality(
+        String oldSource,
+        String newSource,
+        Map<String, String> suggestions) {
 
-        Map<String, String> oldMethods =
-                analysisService.extractMethodBodies(oldSource);
+    Map<String, String> results = new HashMap<>();
 
-        Map<String, String> newMethods =
-                analysisService.extractMethodBodies(newSource);
+    Map<String, String> oldMethods =
+            analysisService.extractMethodBodies(oldSource);
 
-        for (Map.Entry<String, String> entry : suggestions.entrySet()) {
+    Map<String, String> newMethods =
+            analysisService.extractMethodBodies(newSource);
 
-            String methodName = entry.getKey();
+    for (Map.Entry<String, String> entry : suggestions.entrySet()) {
 
-            String prompt = """
-                    You are a Java code reviewer.
+        String methodName = entry.getKey();
 
-                    Compare these three method bodies:
+        String oldMethod = oldMethods.get(methodName);
+        String newMethod = newMethods.get(methodName);
 
-                    ORIGINAL METHOD:
-                    %s
-
-                    MODIFIED METHOD:
-                    %s
-
-                    AI SUGGESTION:
-                    %s
-
-                    Check:
-                    1. Does the suggestion preserve the intended behavior?
-                    2. Does it introduce possible bugs?
-                    3. Does it preserve necessary functionality?
-
-                    Return:
-                    VERDICT: PASS or FAIL
-
-                    REASON: Short explanation
-
-                    Do not invent missing information.
-                    """.formatted(
-                        oldMethods.get(methodName),
-                        newMethods.get(methodName),
-                        entry.getValue()
-                    );
-
-            try {
-                results.put(methodName,
-                        ollamaService.generateResponse(prompt));
-
-            } catch (Exception e) {
-                results.put(methodName,
-                        "VERIFICATION_ERROR: " + e.getMessage());
-            }
+        if (oldMethod == null || newMethod == null) {
+            results.put(methodName,
+                    "VERIFICATION_SKIPPED: Method body not found.");
+            continue;
         }
 
-        return results;
+        String prompt = """
+                You are a Java code reviewer.
+
+                Compare these three method bodies:
+
+                ORIGINAL METHOD:
+                %s
+
+                MODIFIED METHOD:
+                %s
+
+                AI SUGGESTION:
+                %s
+
+                Check:
+                1. Does the suggestion preserve the intended behavior?
+                2. Does it introduce possible bugs?
+                3. Does it preserve necessary functionality?
+
+                Return:
+                VERDICT: PASS or FAIL
+                REASON: Short explanation
+
+                Do not invent missing information.
+                """.formatted(
+                    oldMethod,
+                    newMethod,
+                    entry.getValue()
+                );
+
+        try {
+            String response = ollamaService.generateResponse(prompt);
+
+            if (response == null || response.isBlank()) {
+                results.put(methodName,
+                        "VERIFICATION_UNAVAILABLE: AI returned an empty response.");
+            } else {
+                results.put(methodName, response.trim());
+            }
+
+        } catch (Exception e) {
+            results.put(methodName,
+                    "VERIFICATION_UNAVAILABLE: AI provider error.");
+        }
     }
+
+    return results;
+}
+
 
 public Map<String, String> generateGitHubTestCases(
         String oldSource, String newSource) {
