@@ -193,67 +193,15 @@ public class GitHubDiffService {
     }
 
 
-    public Map<String, String> validateGitHubFixSuggestions(
-            String oldSource,
-            String newSource,
-            Map<String, String> suggestions) {
-
-        Map<String, String> results = new HashMap<>();
-
-        // Check safety before compiling suggestions
-        Map<String, String> safetyResults =
-                validateFixSafety(suggestions, oldSource);
-
-        Map<String, String> newMethods =
-                analysisService.extractMethodBodies(newSource);
-
-        for (Map.Entry<String, String> entry : suggestions.entrySet()) {
-
-            String methodName = entry.getKey();
-            String suggestedBody = entry.getValue();
-
-            String safetyResult = safetyResults.get(methodName);
-
-            // Do not compile unsafe suggestions
-            if (safetyResult == null ||
-                    !safetyResult.startsWith("SAFETY_CHECK_PASSED")) {
-
-                results.put(methodName,
-                        "VALIDATION_SKIPPED: " + safetyResult);
-                continue;
-            }
-
-            String originalBody = newMethods.get(methodName);
-
-            if (originalBody == null) {
-                results.put(methodName,
-                        "VALIDATION_FAILED: Original method not found.");
-                continue;
-            }
-
-            String updatedSource = newSource.replace(
-                    originalBody, suggestedBody
-            );
-
-            String validation =
-                    compilationService.compileJavaCode(updatedSource);
-
-            results.put(methodName, validation);
-        }
-
-        return results;
-    }
-
-
-public Map<String, String> verifyFixQuality(
+public Map<String, String> validateGitHubFixSuggestions(
         String oldSource,
         String newSource,
         Map<String, String> suggestions) {
 
     Map<String, String> results = new HashMap<>();
 
-    Map<String, String> oldMethods =
-            analysisService.extractMethodBodies(oldSource);
+    Map<String, String> safetyResults =
+            validateFixSafety(suggestions, oldSource);
 
     Map<String, String> newMethods =
             analysisService.extractMethodBodies(newSource);
@@ -261,65 +209,110 @@ public Map<String, String> verifyFixQuality(
     for (Map.Entry<String, String> entry : suggestions.entrySet()) {
 
         String methodName = entry.getKey();
+        String suggestedBody = entry.getValue();
 
-        String oldMethod = oldMethods.get(methodName);
-        String newMethod = newMethods.get(methodName);
+        // Stop if the AI provider did not generate a fix
+        if (suggestedBody == null || suggestedBody.isBlank()
+                || suggestedBody.startsWith("Fix suggestion unavailable:")
+                || suggestedBody.startsWith("AI provider error:")) {
 
-        if (oldMethod == null || newMethod == null) {
             results.put(methodName,
-                    "VERIFICATION_SKIPPED: Method body not found.");
+                    "VALIDATION_SKIPPED: AI fix suggestion unavailable.");
             continue;
         }
 
-        String prompt = """
-                You are a Java code reviewer.
+        String safetyResult = safetyResults.get(methodName);
 
-                Compare these three method bodies:
+        if (safetyResult == null ||
+                !safetyResult.startsWith("SAFETY_CHECK_PASSED")) {
 
-                ORIGINAL METHOD:
-                %s
-
-                MODIFIED METHOD:
-                %s
-
-                AI SUGGESTION:
-                %s
-
-                Check:
-                1. Does the suggestion preserve the intended behavior?
-                2. Does it introduce possible bugs?
-                3. Does it preserve necessary functionality?
-
-                Return:
-                VERDICT: PASS or FAIL
-                REASON: Short explanation
-
-                Do not invent missing information.
-                """.formatted(
-                    oldMethod,
-                    newMethod,
-                    entry.getValue()
-                );
-
-        try {
-            String response = ollamaService.generateResponse(prompt);
-
-            if (response == null || response.isBlank()) {
-                results.put(methodName,
-                        "VERIFICATION_UNAVAILABLE: AI returned an empty response.");
-            } else {
-                results.put(methodName, response.trim());
-            }
-
-        } catch (Exception e) {
             results.put(methodName,
-                    "VERIFICATION_UNAVAILABLE: AI provider error.");
+                    "VALIDATION_SKIPPED: " + safetyResult);
+            continue;
         }
+
+        String originalBody = newMethods.get(methodName);
+
+        if (originalBody == null) {
+            results.put(methodName,
+                    "VALIDATION_FAILED: Original method not found.");
+            continue;
+        }
+
+        String updatedSource = newSource.replace(
+                originalBody, suggestedBody
+        );
+
+        String validation =
+                compilationService.compileJavaCode(updatedSource);
+
+        results.put(methodName, validation);
     }
 
     return results;
 }
 
+
+    public Map<String, String> verifyFixQuality(
+            String oldSource,
+            String newSource,
+            Map<String, String> suggestions) {
+
+        Map<String, String> results = new HashMap<>();
+
+        Map<String, String> oldMethods =
+                analysisService.extractMethodBodies(oldSource);
+
+        Map<String, String> newMethods =
+                analysisService.extractMethodBodies(newSource);
+
+        for (Map.Entry<String, String> entry : suggestions.entrySet()) {
+
+            String methodName = entry.getKey();
+
+            String prompt = """
+                    You are a Java code reviewer.
+
+                    Compare these three method bodies:
+
+                    ORIGINAL METHOD:
+                    %s
+
+                    MODIFIED METHOD:
+                    %s
+
+                    AI SUGGESTION:
+                    %s
+
+                    Check:
+                    1. Does the suggestion preserve the intended behavior?
+                    2. Does it introduce possible bugs?
+                    3. Does it preserve necessary functionality?
+
+                    Return:
+                    VERDICT: PASS or FAIL
+
+                    REASON: Short explanation
+
+                    Do not invent missing information.
+                    """.formatted(
+                        oldMethods.get(methodName),
+                        newMethods.get(methodName),
+                        entry.getValue()
+                    );
+
+            try {
+                results.put(methodName,
+                        ollamaService.generateResponse(prompt));
+
+            } catch (Exception e) {
+                results.put(methodName,
+                        "VERIFICATION_ERROR: " + e.getMessage());
+            }
+        }
+
+        return results;
+    }
 
 public Map<String, String> generateGitHubTestCases(
         String oldSource, String newSource) {
@@ -373,6 +366,7 @@ public Map<String, String> generateAndRunGitHubTestCases(
     return executionResults;
 }
 
+
 public Map<String, Object> generateAutomaticTestReport(
         String oldSource, String newSource) {
 
@@ -381,91 +375,101 @@ public Map<String, Object> generateAutomaticTestReport(
     report.put("codeComparison",
             compareGitHubJavaFiles(oldSource, newSource));
 
-    // Generate suggestions only once
     Map<String, String> suggestions =
             generateGitHubFixSuggestions(oldSource, newSource);
 
     report.put("fixSuggestions", suggestions);
 
-    report.put("fixSafetyValidation",
-            validateFixSafety(suggestions, oldSource));
+    Map<String, String> safetyResults =
+            validateFixSafety(suggestions, oldSource);
 
-    report.put("fixValidation",
+    report.put("fixSafetyValidation", safetyResults);
+
+    Map<String, String> fixValidationResults =
             validateGitHubFixSuggestions(
-                    oldSource, newSource, suggestions));
+                    oldSource, newSource, suggestions);
 
-    report.put("fixQualityVerification",
-            verifyFixQuality(oldSource, newSource, suggestions));
+    report.put("fixValidation", fixValidationResults);
 
-    report.put("generatedTestResults",
-            generateAndRunGitHubTestCases(oldSource, newSource));
-    Map<String, String> safetyResults =(Map<String, String>) report.get("fixSafetyValidation");
     Map<String, String> qualityResults =
-            (Map<String, String>) report.get("fixQualityVerification");
+            verifyFixQuality(oldSource, newSource, suggestions);
 
-    for (Map.Entry<String, String> entry : safetyResults.entrySet()) {
+    report.put("fixQualityVerification", qualityResults);
 
-        String methodName = entry.getKey();
-        String safetyResult = entry.getValue();
+    Map<String, String> testResults =
+            generateAndRunGitHubTestCases(oldSource, newSource);
 
-        if (!safetyResult.startsWith("SAFETY_CHECK_PASSED")) {
+    report.put("generatedTestResults", testResults);
 
-            qualityResults.put(methodName,
-                    "VERDICT: FAIL\n" +
-                    "REASON: Fix rejected by safety validation. " +
-                    safetyResult);
-        }
-    }
-
-    boolean allFixesSafe = safetyResults.values().stream()
-            .allMatch(result -> result.startsWith("SAFETY_CHECK_PASSED"));
-
-    report.put("overallStatus",
-            allFixesSafe ? "READY_FOR_APPROVAL" : "FIXES_REJECTED");
     Map<String, String> decisionReport = new HashMap<>();
 
-    for (Map.Entry<String, String> entry : safetyResults.entrySet()) {
+    for (Map.Entry<String, String> entry : suggestions.entrySet()) {
 
         String methodName = entry.getKey();
-        String safetyResult = entry.getValue();
+        String suggestion = entry.getValue();
+        String safety = safetyResults.get(methodName);
+        String validation = fixValidationResults.get(methodName);
 
-        if (safetyResult.startsWith("SAFETY_CHECK_PASSED")) {
+        if (suggestion == null || suggestion.isBlank()
+                || suggestion.startsWith("Fix suggestion unavailable:")) {
 
-            decisionReport.put(methodName, "APPROVED");
+            decisionReport.put(methodName, "BLOCKED_AI_UNAVAILABLE");
 
-        } else {
+        } else if (safety == null
+                || !safety.startsWith("SAFETY_CHECK_PASSED")) {
 
             decisionReport.put(methodName, "REJECTED");
+
+        } else if (validation == null
+                || !validation.startsWith("COMPILATION_SUCCESS")) {
+
+            decisionReport.put(methodName, "REJECTED_VALIDATION_FAILED");
+
+        } else {
+            decisionReport.put(methodName, "APPROVED");
         }
     }
 
     report.put("fixDecisionReport", decisionReport);
-    boolean anyRejected = decisionReport.values().stream()
-            .anyMatch(status -> status.equals("REJECTED"));
-    boolean anyFailed = report.get("generatedTestResults")
-            .toString().contains("TEST_FAILED");
 
-    Map<String, String> fixValidationResults =
-            (Map<String, String>) report.get("fixValidation");
+    boolean anyRejected = decisionReport.values().stream()
+            .anyMatch(status -> status.startsWith("REJECTED"));
+
+    boolean anyAiUnavailable = decisionReport.values().stream()
+            .anyMatch(status -> status.equals("BLOCKED_AI_UNAVAILABLE"));
 
     boolean anyCompilationFailed = fixValidationResults.values().stream()
-            .anyMatch(result ->
-                    result.startsWith("COMPILATION_FAILED")
+            .anyMatch(result -> result.startsWith("COMPILATION_FAILED")
                     || result.startsWith("COMPILATION_ERROR")
                     || result.startsWith("VALIDATION_FAILED"));
 
+    boolean anyFailed = testResults.values().stream()
+            .anyMatch(result -> result.startsWith("TEST_FAILED")
+                    || result.startsWith("TEST_REJECTED")
+                    || result.startsWith("TEST_GENERATION_FAILED"));
+
+    String overallStatus;
     String finalWorkflowStatus;
 
     if (anyRejected) {
-        finalWorkflowStatus = "WORKFLOW_BLOCKED_UNSAFE_FIX";
-    } else if (anyCompilationFailed) {
-        finalWorkflowStatus = "WORKFLOW_FAILED_COMPILATION";
-    } else if (anyFailed) {
-        finalWorkflowStatus = "WORKFLOW_FAILED_TESTS";
+        overallStatus = "FIXES_REJECTED";
+        finalWorkflowStatus = "WORKFLOW_BLOCKED_VALIDATION";
+    } else if (anyAiUnavailable) {
+        overallStatus = "AI_FIX_UNAVAILABLE";
+        finalWorkflowStatus = "WORKFLOW_BLOCKED_AI_UNAVAILABLE";
     } else {
-        finalWorkflowStatus = "WORKFLOW_READY";
+        overallStatus = "READY_FOR_APPROVAL";
+
+        if (anyCompilationFailed) {
+            finalWorkflowStatus = "WORKFLOW_FAILED_COMPILATION";
+        } else if (anyFailed) {
+            finalWorkflowStatus = "WORKFLOW_FAILED_TESTS";
+        } else {
+            finalWorkflowStatus = "WORKFLOW_READY";
+        }
     }
 
+    report.put("overallStatus", overallStatus);
     report.put("finalWorkflowStatus", finalWorkflowStatus);
 
     return report;
